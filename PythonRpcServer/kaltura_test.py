@@ -33,6 +33,87 @@ def testKaltura():
     assert(isinstance(id, int) and id == 123)
 
 
+# ---- Offline tests: a fake Kaltura client, so no credentials or network needed ----
+
+class _Obj:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class _FakeKalturaClient:
+    # categories: {id: fullIds}, entries: {categoryId: [entryIds]}, media: {entryId: createdAt}
+    def __init__(self, categories, entries, media):
+        outer = self
+
+        class Category:
+            def get(self, id):
+                return _Obj(id=id, fullIds=categories[id], fullName='cat' + str(id))
+
+            def list(self, f, pager):
+                matches = [_Obj(id=id) for id, full in sorted(categories.items())
+                           if full.startswith(f.fullIdsStartsWith)]
+                start = (pager.pageIndex - 1) * pager.pageSize
+                return _Obj(objects=matches[start:start + pager.pageSize])
+
+        class CategoryEntry:
+            def list(self, f, pager):
+                outer.categoryIdIn = f.categoryIdIn
+                ids = [int(x) for x in f.categoryIdIn.split(',')]
+                found = [_Obj(entryId=e) for c in ids for e in entries.get(c, [])]
+                start = (pager.pageIndex - 1) * pager.pageSize
+                return _Obj(objects=found[start:start + pager.pageSize])
+
+        class Media:
+            def get(self, id, version):
+                if id not in media:
+                    raise Exception('ENTRY_ID_NOT_FOUND ' + id)
+                return _Obj(id=id, downloadUrl='https://example/' + id, name=id, description='',
+                            createdAt=media[id], referenceId='', duration=10, parentEntryId='')
+
+        self.category = Category()
+        self.categoryEntry = CategoryEntry()
+        self.media = Media()
+
+
+def _offlineProvider(client):
+    # Skip __init__, which would open a real Kaltura session
+    k = kaltura.KalturaProvider.__new__(kaltura.KalturaProvider)
+    k.client = client
+    return k
+
+
+def testChannelIncludesDescendantCategories():
+    # 100 is the course channel (no entries of its own, like Canvas/KAF), 101 its 'InContext' child,
+    # 102 a grandchild, and 1000 is a sibling whose fullIds shares the prefix '1>100' but is not a descendant
+    categories = {100: '1>100', 101: '1>100>101', 102: '1>100>101>102', 1000: '1>1000'}
+    entries = {101: ['0_b', '0_a'], 102: ['0_c', '0_a'], 1000: ['0_x']}
+    media = {'0_a': 300, '0_b': 100, '0_c': 200, '0_x': 50}
+    client = _FakeKalturaClient(categories, entries, media)
+    k = _offlineProvider(client)
+
+    assert k.getKalturaCategoryAndDescendantIds(100) == [100, 101, 102]
+
+    result = k.getMediaInfosForKalturaChannel({}, 100)
+    # Deduplicated (0_a is in two categories), sibling excluded, sorted by createdAt
+    assert [m['id'] for m in result] == ['0_b', '0_c', '0_a']
+    assert client.categoryIdIn == '100,101,102'
+
+
+def testChannelWithManyDescendantCategoriesIsPaged():
+    categories = {100: '1>100'}
+    categories.update({200 + i: '1>100>' + str(200 + i) for i in range(150)})
+    k = _offlineProvider(_FakeKalturaClient(categories, {}, {}))
+    ids = k.getKalturaCategoryAndDescendantIds(100)
+    assert ids[0] == 100 and len(ids) == 151
+
+
+def testBadEntryIsSkippedNotFatal():
+    k = _offlineProvider(_FakeKalturaClient({}, {}, {'0_a': 1, '0_b': 2}))
+    # Playlist content may contain whitespace; '0_missing' raises in media.get
+    result = k.getSensibleMediaInfos(['0_a', ' 0_missing', ' 0_b '])
+    assert [m['id'] for m in result] == ['0_a', '0_b']
+
+
 def nolongervalidtestPlaylists():
     k = kaltura.KalturaProvider()
 

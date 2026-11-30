@@ -108,18 +108,24 @@ class KalturaProvider(MediaProvider):
     # 'description': '',
     # 'createdAt': 1599182318}
 
+    # Returns None if the entry cannot be read (e.g. deleted or not accessible),
+    # so that one bad entry does not fail the whole channel or playlist
     def getMediaInfo(self, mediaId):
-        mediaEntry = self.client.media.get(mediaId, -1)
-        media = {'id': mediaEntry.id,
-                 'downloadUrl': mediaEntry.downloadUrl,
-                 'name': mediaEntry.name,
-                 'description': mediaEntry.description,
-                 'createdAt': mediaEntry.createdAt,
-                 
-                 'duration' : mediaEntry.duration,
-                 'parentEntryId' : mediaEntry.parentEntryId
-                 }
-        return media
+        try:
+            mediaEntry = self.client.media.get(mediaId, -1)
+            media = {'id': mediaEntry.id,
+                     'downloadUrl': mediaEntry.downloadUrl,
+                     'name': mediaEntry.name,
+                     'description': mediaEntry.description,
+                     'createdAt': mediaEntry.createdAt,
+                     'referenceId': mediaEntry.referenceId,
+                     'duration' : mediaEntry.duration,
+                     'parentEntryId' : mediaEntry.parentEntryId
+                     }
+            return media
+        except Exception as e:
+            print(f"getMediaInfo({mediaId}) skipped: {self.truncate(self.sanitize(e))}")
+            return None
 
     # For debugging / sanity checks
     def getKalturaAllChannelIds(self):
@@ -145,15 +151,34 @@ class KalturaProvider(MediaProvider):
             return []
         if len(mediaIds) > 2000:
             mediaIds = mediaIds[:2000]
-        infolist = [self.getMediaInfo(id) for id in mediaIds]
+        infolist = [self.getMediaInfo(str(id).strip()) for id in mediaIds]
         # Drop missing (None) entries
         return [info for info in infolist if info ] #and info.duration > 0
+
+    # Returns the ids of the category and all of its descendant categories.
+    # Canvas (KAF) course channels e.g. 'Canvas_Prod>site>channels>72462' hold no entries directly;
+    # the course media is in a child category '...>72462>InContext'.
+    def getKalturaCategoryAndDescendantIds(self, channelId):
+        channel = self.client.category.get(channelId)
+        f = KalturaCategoryFilter()
+        # The trailing '>' matches only true descendants, e.g. '1>2>3>...' but not the sibling '1>2>34'
+        f.fullIdsStartsWith = channel.fullIds + '>'
+        pager = KalturaFilterPager(pageSize=100, pageIndex=1)
+        ids = [channelId]
+        while True:
+            cats = self.client.category.list(f, pager)
+            ids.extend(c.id for c in cats.objects if c.id not in ids)
+            if len(cats.objects) < pager.pageSize:
+                break
+            pager.pageIndex += 1
+        print(f"Channel {channelId} '{channel.fullName}': searching categories {ids}")
+        return ids
 
     # Channel example - k.getMediaInfosForKalturaChannel(channelId=180228801)
     def getMediaInfosForKalturaChannel(self, partnerInfo, channelId):
 
         a = KalturaCategoryEntryFilter()
-        a.categoryIdEqual = channelId
+        a.categoryIdIn = ','.join(str(id) for id in self.getKalturaCategoryAndDescendantIds(channelId))
 
         pageSize = 50
 
@@ -166,7 +191,8 @@ class KalturaProvider(MediaProvider):
             entries = self.client.categoryEntry.list(a, pager)
 
             for entry in entries.objects:
-                if(entry.entryId and len(entry.entryId) > 0 ):
+                # An entry may be in more than one of the searched categories
+                if entry.entryId and entry.entryId not in res:
                     res.append(entry.entryId)
 
             if len(res) >= self.maxTotalEntries:
@@ -178,7 +204,9 @@ class KalturaProvider(MediaProvider):
 
             pager.pageIndex += 1
 
-        return self.getSensibleMediaInfos(res)
+        print(f"Channel {channelId}: {len(res)} entry ids")
+        infos = self.getSensibleMediaInfos(res)
+        return sorted(infos, key=lambda x: x['createdAt'])
 
     def downloadLecture(self, url):
         filePath, extension = download_file(url, timeout=KALTURA_TIMEOUT)
