@@ -6,14 +6,17 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 RUN dotnet --list-sdks
 
 WORKDIR /
-RUN git clone https://github.com/eficode/wait-for.git
+# Pinned to wait-for v2.2.4 by commit SHA (a tag can be moved; a SHA cannot). Review the script before changing this.
+ARG WAIT_FOR_SHA=d48601a8a90c3d22fade68d09b4240739fb44a46
+RUN git clone https://github.com/eficode/wait-for.git && git -C wait-for checkout --detach ${WAIT_FOR_SHA}
 
 WORKDIR /src
 COPY ./ClassTranscribeDatabase/ClassTranscribeDatabase.csproj ./ClassTranscribeDatabase/ClassTranscribeDatabase.csproj
 # --verbosity normal|diagnostic
 
 
-RUN dotnet restore --verbosity diagnostic ./ClassTranscribeDatabase/ClassTranscribeDatabase.csproj
+# RUN dotnet restore --verbosity diagnostic ./ClassTranscribeDatabase/ClassTranscribeDatabase.csproj
+RUN dotnet restore ./ClassTranscribeDatabase/ClassTranscribeDatabase.csproj
 
 COPY ./TaskEngine/TaskEngine.csproj ./TaskEngine/TaskEngine.csproj
 RUN dotnet restore ./TaskEngine/TaskEngine.csproj
@@ -33,7 +36,11 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS publish_base
 # See https://docs.microsoft.com/en-us/azure/cognitive-services/speech-service/quickstarts/setup-platform
 # 10.0 libasound2 replaced with libasound2t64
 
-RUN apt-get update && apt-get install -y  build-essential libssl-dev ca-certificates libasound2t64 wget && \
+# BUILDNUMBER changes on every CI run. Declaring it here forces the apt-get upgrade below to re-run
+# instead of reusing a cached layer (CI uses the GitHub Actions build cache).
+ARG BUILDNUMBER=unspecified
+# Upgrade OS packages so Ubuntu security fixes don't wait for Microsoft to republish the base image
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && apt-get install -y  build-essential libssl-dev ca-certificates libasound2t64 wget && \
 apt-get install -y netcat-traditional && apt-get -q update
 
 # Microsoft 8.0 issue: https://github.com/Azure-Samples/cognitive-services-speech-sdk/issues/2204
