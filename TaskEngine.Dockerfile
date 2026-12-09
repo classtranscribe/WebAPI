@@ -36,6 +36,9 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS publish_base
 # See https://docs.microsoft.com/en-us/azure/cognitive-services/speech-service/quickstarts/setup-platform
 # 10.0 libasound2 replaced with libasound2t64
 
+# BUILDNUMBER changes on every CI run. Declaring it here forces the apt-get upgrade below to re-run
+# instead of reusing a cached layer (CI uses the GitHub Actions build cache).
+ARG BUILDNUMBER=unspecified
 # Upgrade OS packages so Ubuntu security fixes don't wait for Microsoft to republish the base image
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && apt-get install -y  build-essential libssl-dev ca-certificates libasound2t64 wget && \
 apt-get install -y netcat-traditional && apt-get -q update

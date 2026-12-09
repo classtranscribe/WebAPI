@@ -50,6 +50,9 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS publish_base
 # FROM mcr.microsoft.com/dotnet/aspnet:7.0.14-bookworm-slim as publish_base
 
 # FROM mcr.microsoft.com/dotnet/core/aspnet:3.1.3-bionic as publish_base
+# BUILDNUMBER changes on every CI run. Declaring it here forces the apt-get upgrade below to re-run
+# instead of reusing a cached layer (CI uses the GitHub Actions build cache).
+ARG BUILDNUMBER=unspecified
 # Upgrade OS packages so Ubuntu security fixes don't wait for Microsoft to republish the base image
 RUN apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -qy upgrade && apt-get -qy install netcat-traditional
 
